@@ -3,6 +3,8 @@
 ## 1. 기본 정보 (Google Play / App Store 공통)
 - **패키지 / 번들 ID**: `com.dotdesk.dot_desk` (Android) / `com.dotdesk.dotDesk` (iOS)
 - **버전**: `1.0.0` (빌드 `1`)
+- **개인정보처리방침 URL (Live HTTPS)**: `https://araelaver.github.io/dot-desk/privacy.html`
+- **지원 / 홈페이지 URL (Live HTTPS)**: `https://araelaver.github.io/dot-desk/`
 - **카테고리**: 라이프스타일 (Lifestyle) / 소셜 네트워킹
 - **연령 등급**: 전체 이용가 (4+ / Everyone)
 - **광고 포함 여부**: 아니오 (No)
