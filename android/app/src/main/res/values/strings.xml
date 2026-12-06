@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">도트책상</string>
+    <string name="widget_description">둘이 몰래 꾸미는 16×16 도트 책상 위젯</string>
+</resources>

@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>도트책상 (DotDesk) — 둘이 몰래 꾸미는 16×16 도트 위젯</title>
+  <style>
+    :root {
+      --bg: #FFF7EB;
+      --card: #FFFDF8;
+      --ink: #3E2723;
+      --accent: #E06D53;
+      --wood: #D99B66;
+      --muted: #7A5C52;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.65;
+    }
+    .wrap { max-width: 760px; margin: 0 auto; padding: 40px 20px 64px; }
+    .hero {
+      background: linear-gradient(180deg, #FFF4E0 0%, #FCE7C6 65%, #D99B66 65%, #D99B66 94%, #B37442 94%);
+      border: 3px solid var(--ink);
+      border-radius: 24px;
+      box-shadow: 0 6px 0 rgba(62, 39, 35, 0.25);
+      padding: 32px 24px 36px;
+      text-align: center;
+      margin-bottom: 24px;
+    }
+    .pill {
+      display: inline-block;
+      background: var(--card);
+      border: 2px solid var(--ink);
+      border-radius: 999px;
+      padding: 5px 14px;
+      font-weight: 800;
+      font-size: 13px;
+      margin-bottom: 12px;
+    }
+    h1 { margin: 6px 0 10px; font-size: 32px; }
+    .sub { font-size: 16px; max-width: 480px; margin: 0 auto 20px; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+    .card {
+      background: var(--card);
+      border: 2px solid var(--ink);
+      border-radius: 18px;
+      box-shadow: 0 4px 0 rgba(62, 39, 35, 0.18);
+      padding: 18px;
+    }
+    .card h3 { margin: 0 0 6px; font-size: 16px; }
+    .card p { margin: 0; font-size: 14px; color: var(--muted); }
+    .links {
+      display: flex;
+      gap: 12px;
+      justify-content: center;
+      flex-wrap: wrap;
+      margin-top: 18px;
+    }
+    .btn {
+      display: inline-block;
+      background: var(--ink);
+      color: var(--bg);
+      text-decoration: none;
+      font-weight: 800;
+      padding: 12px 20px;
+      border-radius: 14px;
+      font-size: 14px;
+    }
+    .btn.secondary {
+      background: var(--card);
+      color: var(--ink);
+      border: 2px solid var(--ink);
+    }
+    footer { text-align: center; color: var(--muted); font-size: 13px; margin-top: 28px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <section class="hero">
+      <div class="pill">Android &amp; iOS 홈 화면 위젯 앱</div>
+      <h1>도트책상 (DotDesk)</h1>
+      <p class="sub">말 없이 몰래 올려두는 둘만의 16×16 도트 책상.<br/>상대방 바탕화면 위젯에 커피, 꽃, 먹구름, 비밀 쪽지를 실시간으로 놓아보세요.</p>
+    </section>
+
+    <section class="grid">
+      <div class="card">
+        <h3>16×16 도트 스튜디오</h3>
+        <p>연필·지우개·채우기·스포이드와 3가지 감성 팔레트로 누구나 10초 만에 귀여운 도트를 그릴 수 있어요.</p>
+      </div>
+      <div class="card">
+        <h3>홈 화면 위젯 실시간 반영</h3>
+        <p>상대방이 올려둔 도트 물건과 한 줄 쪽지가 Android &amp; iOS 바탕화면 위젯에 선명한 픽셀로 바로 뜹니다.</p>
+      </div>
+      <div class="card">
+        <h3>가입 없는 6자리 초대 코드</h3>
+        <p>복잡한 로그인 없이 <code>DOT-XXXX</code> 초대 코드 하나만 공유하면 둘만의 책상이 완성됩니다.</p>
+      </div>
+    </section>
+
+    <section class="card" style="text-align:center;">
+      <h3>고객 지원 &amp; 문의 (Support)</h3>
+      <p style="margin-top:6px;">위젯 설정 문의, 버그 제보, 데이터 삭제 요청은 언제든 이메일로 연락해 주세요.</p>
+      <div class="links">
+        <a class="btn" href="mailto:support@dotdesk.app">support@dotdesk.app 문의하기</a>
+        <a class="btn secondary" href="./privacy.html">개인정보처리방침 (Privacy Policy)</a>
+      </div>
+    </section>
+
+    <footer>© 2026 DotDesk Studio · All rights reserved.</footer>
+  </div>
+</body>
+</html>

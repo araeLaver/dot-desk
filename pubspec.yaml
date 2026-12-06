@@ -1,0 +1,24 @@
+name: dot_desk
+description: "도트책상 (DotDesk) - 둘이 몰래 꾸미는 16x16 도트 책상 홈 화면 위젯 앱"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.11.1
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  home_widget: ^0.7.0
+  shared_preferences: ^2.5.3
+  supabase_flutter: ^2.9.0
+  uuid: ^4.5.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
