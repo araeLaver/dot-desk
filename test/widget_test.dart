@@ -130,6 +130,19 @@ void main() {
       final beforeCount = controller.state.activities.length;
       await controller.simulatePartnerDrop();
       expect(controller.state.activities.length, beforeCount + 1);
+      expect(controller.pendingAlert, isNotNull);
+      controller.dismissPendingAlert();
+      expect(controller.pendingAlert, isNull);
+
+      // Report & hide slot, then block partner
+      final occupiedSlot = controller.state.slots.keys.first;
+      await controller.reportAndRemoveSlot(occupiedSlot, reason: '테스트');
+      expect(controller.state.slots[occupiedSlot], isNull);
+
+      await controller.createNewPairRoom();
+      expect(controller.state.isPaired, isTrue);
+      await controller.blockPartnerAndDisconnect();
+      expect(controller.state.isPaired, isFalse);
     });
   });
 
@@ -154,6 +167,14 @@ void main() {
       // Main desk title & starter items visible
       expect(find.text('도트책상'), findsOneWidget);
       expect(find.text('따뜻한 커피'), findsOneWidget);
+
+      // Open Share Card sheet from AppBar
+      await tester.tap(find.byTooltip('책상 카드 공유'));
+      await tester.pumpAndSettle();
+      expect(find.text('도트책상 카드 공유'), findsOneWidget);
+      expect(find.text('인스타·카톡으로 카드 이미지 공유'), findsOneWidget);
+      Navigator.of(tester.element(find.text('도트책상 카드 공유'))).pop();
+      await tester.pumpAndSettle();
 
       // Switch to Catalog tab
       await tester.tap(find.text('도트 도감'));

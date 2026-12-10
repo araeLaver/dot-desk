@@ -10,6 +10,24 @@ import '../models/pixel_sprite.dart';
 import '../services/cloud_sync_service.dart';
 import '../services/widget_sync_service.dart';
 
+class PartnerDropAlert {
+  const PartnerDropAlert({
+    required this.actorName,
+    required this.spriteName,
+    required this.spritePixels,
+    required this.note,
+    required this.slotIndex,
+    required this.timestamp,
+  });
+
+  final String actorName;
+  final String spriteName;
+  final List<int> spritePixels;
+  final String note;
+  final int slotIndex;
+  final DateTime timestamp;
+}
+
 class DeskController extends ChangeNotifier {
   DeskController({
     WidgetSyncService? widgetSync,
@@ -32,6 +50,7 @@ class DeskController extends ChangeNotifier {
   bool _hapticsEnabled = true;
   bool _isSyncing = false;
   int? _selectedSlotIndex;
+  PartnerDropAlert? _pendingAlert;
 
   bool get initialized => _initialized;
   DeskRoomState get state => _state;
@@ -41,6 +60,13 @@ class DeskController extends ChangeNotifier {
   bool get isCloudLive => _cloudSync.isAvailable;
   bool get isSyncing => _isSyncing;
   int? get selectedSlotIndex => _selectedSlotIndex;
+  PartnerDropAlert? get pendingAlert => _pendingAlert;
+
+  void dismissPendingAlert() {
+    if (_pendingAlert == null) return;
+    _pendingAlert = null;
+    notifyListeners();
+  }
 
   Future<void> init() async {
     if (_initialized) return;
@@ -484,6 +510,62 @@ class DeskController extends ChangeNotifier {
     return foundCloudRoom;
   }
 
+  Future<void> reportAndRemoveSlot(int slotIndex, {required String reason}) async {
+    final existing = _state.slots[slotIndex];
+    if (existing == null) return;
+
+    final now = DateTime.now();
+    final updatedSlots = Map<int, DeskSlotItem>.from(_state.slots)
+      ..remove(slotIndex);
+
+    final activity = DeskActivity(
+      id: _uuid.v4(),
+      actorName: _state.myName,
+      isMe: true,
+      spriteName: existing.sprite.name,
+      spritePixels: existing.sprite.pixels,
+      actionText: '부적절한 항목을 신고하고 숨겼어요 ($reason)',
+      note: '',
+      timestamp: now,
+    );
+
+    _state = _state.copyWith(
+      slots: updatedSlots,
+      activities: [activity, ..._state.activities].take(40).toList(),
+      updatedAt: now,
+      lastHeadlineNote: '신고된 도트를 책상에서 숨겼어요.',
+    );
+    _selectedSlotIndex = null;
+    _pendingAlert = null;
+    _triggerImpactHaptic();
+    notifyListeners();
+    await _persistAndSync();
+  }
+
+  Future<void> blockPartnerAndDisconnect() async {
+    await _cloudSync.unsubscribe();
+    final mySlots = <int, DeskSlotItem>{};
+    _state.slots.forEach((key, value) {
+      if (value.placedById == _state.deviceId) {
+        mySlots[key] = value;
+      }
+    });
+    _state = _state.copyWith(
+      roomCode: _generateRoomCode(),
+      partnerName: '짝꿍',
+      isPaired: false,
+      slots: mySlots,
+      updatedAt: DateTime.now(),
+      lastHeadlineNote: '상대방을 차단하고 새 책상으로 이동했어요.',
+    );
+    _selectedSlotIndex = null;
+    _pendingAlert = null;
+    _triggerImpactHaptic();
+    notifyListeners();
+    await _persistLocal();
+    await _widgetSync.pushDeskToHomeWidget(_state);
+  }
+
   Future<void> leavePairRoom() async {
     await _cloudSync.unsubscribe();
     _state = _state.copyWith(
@@ -548,8 +630,17 @@ class DeskController extends ChangeNotifier {
       lastHeadlineNote: '${_state.partnerName}: $note',
     );
     _selectedSlotIndex = targetSlot;
+    _pendingAlert = PartnerDropAlert(
+      actorName: _state.partnerName,
+      spriteName: sprite.name,
+      spritePixels: sprite.pixels,
+      note: note,
+      slotIndex: targetSlot,
+      timestamp: now,
+    );
 
     _triggerImpactHaptic();
+    SystemSound.play(SystemSoundType.alert);
     notifyListeners();
     await _persistAndSync();
   }
@@ -609,7 +700,19 @@ class DeskController extends ChangeNotifier {
           activities: mappedActivities,
           isPaired: true,
         );
+        if (mappedActivities.isNotEmpty) {
+          final latest = mappedActivities.first;
+          _pendingAlert = PartnerDropAlert(
+            actorName: resolvedPartnerName,
+            spriteName: latest.spriteName,
+            spritePixels: latest.spritePixels,
+            note: latest.note,
+            slotIndex: _state.slots.keys.isNotEmpty ? _state.slots.keys.first : 0,
+            timestamp: latest.timestamp,
+          );
+        }
         _triggerImpactHaptic();
+        SystemSound.play(SystemSoundType.alert);
         notifyListeners();
         await _persistLocal();
         await _widgetSync.pushDeskToHomeWidget(_state);

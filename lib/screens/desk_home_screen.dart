@@ -3,6 +3,7 @@ import '../models/desk_models.dart';
 import '../models/pixel_sprite.dart';
 import '../state/desk_controller.dart';
 import '../widgets/desk_scene_card.dart';
+import '../widgets/desk_share_card_sheet.dart';
 import '../widgets/pixel_sprite_view.dart';
 import '../widgets/widget_preview_sheet.dart';
 import 'pairing_and_settings_sheets.dart';
@@ -228,6 +229,18 @@ class _DeskHomeScreenState extends State<DeskHomeScreen> {
     );
   }
 
+  void _openShareCardSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFFFFF8EE),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => DeskShareCardSheet(state: _ctrl.state),
+    );
+  }
+
   void _openPairingSheet() {
     showModalBottomSheet<void>(
       context: context,
@@ -282,6 +295,82 @@ class _DeskHomeScreenState extends State<DeskHomeScreen> {
     ctrl.dispose();
     if (updated != null) {
       await _ctrl.updateSlotNote(item.slotIndex, updated);
+    }
+  }
+
+  Future<void> _openReportOrBlockDialog(DeskSlotItem item) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: const Color(0xFFFFF8EE),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '[${item.sprite.name}] 신고 및 차단',
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '불쾌하거나 부적절한 도트·쪽지는 즉시 숨기거나 상대방을 차단해 연결을 끊을 수 있습니다.',
+                style: TextStyle(fontSize: 12.5, color: Colors.brown.shade700),
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(
+                  Icons.flag_outlined,
+                  color: Colors.orange,
+                ),
+                title: const Text(
+                  '부적절한 도트/쪽지 신고 후 즉시 숨기기',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                onTap: () => Navigator.of(ctx).pop('report'),
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(
+                  Icons.block_rounded,
+                  color: Colors.redAccent,
+                ),
+                title: const Text(
+                  '상대방 차단 및 공유 책상 연결 끊기',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: Colors.redAccent,
+                  ),
+                ),
+                onTap: () => Navigator.of(ctx).pop('block'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (action == null) return;
+    if (action == 'report') {
+      await _ctrl.reportAndRemoveSlot(item.slotIndex, reason: '부적절한 콘텐츠');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('신고가 접수되어 해당 도트를 즉시 숨겼어요.')),
+      );
+    } else if (action == 'block') {
+      await _ctrl.blockPartnerAndDisconnect();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('상대방을 차단하고 새 비공개 책상으로 전환했어요.')),
+      );
     }
   }
 
@@ -363,13 +452,16 @@ class _DeskHomeScreenState extends State<DeskHomeScreen> {
                     size: 17,
                   ),
                 ),
-                const SizedBox(width: 8),
-                const Text(
-                  '도트책상',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w900,
-                    fontSize: 19,
-                    color: Color(0xFF3E2723),
+                const SizedBox(width: 7),
+                const Flexible(
+                  child: Text(
+                    '도트책상',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 18,
+                      color: Color(0xFF3E2723),
+                    ),
                   ),
                 ),
               ],
@@ -410,14 +502,22 @@ class _DeskHomeScreenState extends State<DeskHomeScreen> {
                 ),
               ),
               IconButton(
+                tooltip: '책상 카드 공유',
+                visualDensity: VisualDensity.compact,
+                onPressed: _openShareCardSheet,
+                icon: const Icon(Icons.ios_share_rounded, size: 21),
+              ),
+              IconButton(
                 tooltip: '위젯 미리보기',
+                visualDensity: VisualDensity.compact,
                 onPressed: _openWidgetPreview,
-                icon: const Icon(Icons.widgets_rounded),
+                icon: const Icon(Icons.widgets_rounded, size: 21),
               ),
               IconButton(
                 tooltip: '설정',
+                visualDensity: VisualDensity.compact,
                 onPressed: _openSettingsSheet,
-                icon: const Icon(Icons.tune_rounded),
+                icon: const Icon(Icons.tune_rounded, size: 21),
               ),
             ],
           ),
@@ -472,12 +572,69 @@ class _DeskHomeScreenState extends State<DeskHomeScreen> {
   Widget _buildDeskTab(DeskRoomState state) {
     final selectedIdx = _ctrl.selectedSlotIndex;
     final selectedItem = selectedIdx != null ? state.slots[selectedIdx] : null;
+    final alert = _ctrl.pendingAlert;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 96),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (alert != null) ...[
+            GestureDetector(
+              onTap: () {
+                _ctrl.selectSlot(alert.slotIndex);
+                _ctrl.dismissPendingAlert();
+              },
+              child: PixelCardFrame(
+                backgroundColor: const Color(0xFFFFF0E0),
+                borderColor: const Color(0xFFE06D53),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                radius: 16,
+                shadowOffset: 3,
+                child: Row(
+                  children: [
+                    PixelSpriteView(pixels: alert.spritePixels, size: 38),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${alert.actorName}님이 [${alert.spriteName}]을(를) 몰래 놓고 갔어요!',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF3E2723),
+                            ),
+                          ),
+                          if (alert.note.isNotEmpty)
+                            Text(
+                              '"${alert.note}"',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.brown.shade700,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _ctrl.dismissPendingAlert,
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
           DeskSceneCard(
             state: state,
             selectedSlotIndex: selectedIdx,
@@ -503,6 +660,7 @@ class _DeskHomeScreenState extends State<DeskHomeScreen> {
               onReplace: () => _openPlacePickerForSlot(selectedItem.slotIndex),
               onMove: () => _showSlotSwapMenu(selectedItem.slotIndex),
               onRemove: () => _ctrl.removeSlotItem(selectedItem.slotIndex),
+              onReportOrBlock: () => _openReportOrBlockDialog(selectedItem),
             )
           else
             PixelCardFrame(
@@ -923,6 +1081,7 @@ class _SelectedSlotInspector extends StatelessWidget {
     required this.onReplace,
     required this.onMove,
     required this.onRemove,
+    required this.onReportOrBlock,
   });
 
   final DeskSlotItem item;
@@ -931,6 +1090,7 @@ class _SelectedSlotInspector extends StatelessWidget {
   final VoidCallback onReplace;
   final VoidCallback onMove;
   final VoidCallback onRemove;
+  final VoidCallback onReportOrBlock;
 
   static const _reactions = ['❤️', '😂', '😮', '🔥'];
 
@@ -1044,7 +1204,18 @@ class _SelectedSlotInspector extends StatelessWidget {
                 icon: const Icon(Icons.auto_awesome_rounded, size: 20),
               ),
               IconButton(
+                tooltip: '신고 및 차단',
+                visualDensity: VisualDensity.compact,
+                onPressed: onReportOrBlock,
+                icon: const Icon(
+                  Icons.flag_outlined,
+                  size: 19,
+                  color: Colors.orange,
+                ),
+              ),
+              IconButton(
                 tooltip: '치우기',
+                visualDensity: VisualDensity.compact,
                 onPressed: onRemove,
                 icon: const Icon(
                   Icons.delete_outline_rounded,

@@ -14,7 +14,7 @@ class AppConfig {
 
   static const String appName = '도트책상';
   static const String appEnglishName = 'DotDesk';
-  static const String appVersion = '1.0.0';
+  static const String appVersion = '1.0.1';
 
   /// Must match the App Group configured in Xcode for both Runner & DotDeskWidget.
   static const String iosAppGroupId = 'group.com.dotdesk.dotDesk';
