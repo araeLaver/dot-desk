@@ -414,6 +414,31 @@ class _WallBackdropPainter extends CustomPainter {
         ),
         cloudPaint,
       );
+    } else if (theme.id == DeskThemeId.cherryBlossom) {
+      // Drifting pixel cherry blossom petals
+      const petalCoords = [
+        Offset(0.14, 0.22),
+        Offset(0.32, 0.45),
+        Offset(0.55, 0.18),
+        Offset(0.74, 0.38),
+        Offset(0.88, 0.24),
+        Offset(0.42, 0.65),
+      ];
+      final petalPaint = Paint()..color = const Color(0xCCFF85B3);
+      for (final pos in petalCoords) {
+        canvas.drawRect(
+          Rect.fromLTWH(pos.dx * size.width, pos.dy * size.height, 6, 4),
+          petalPaint,
+        );
+      }
+    } else if (theme.id == DeskThemeId.retroGameboy) {
+      // Subtle retro LCD pixel dot-matrix grid
+      final dotPaint = Paint()..color = const Color(0x220F380F);
+      for (double y = 6; y < size.height; y += 10) {
+        for (double x = 6; x < size.width; x += 10) {
+          canvas.drawRect(Rect.fromLTWH(x, y, 2, 2), dotPaint);
+        }
+      }
     } else {
       // Subtle cozy wallpaper vertical stripes
       const stripeW = 14.0;

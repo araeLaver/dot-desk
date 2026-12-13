@@ -18,11 +18,31 @@ class DeskHomeScreen extends StatefulWidget {
   State<DeskHomeScreen> createState() => _DeskHomeScreenState();
 }
 
-class _DeskHomeScreenState extends State<DeskHomeScreen> {
+class _DeskHomeScreenState extends State<DeskHomeScreen>
+    with WidgetsBindingObserver {
   int _tabIndex = 0;
   SpriteCategory? _selectedCategory;
 
   DeskController get _ctrl => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _ctrl.syncFromCloudIfPaired();
+    }
+  }
 
   Future<void> _openStudio({
     PixelSprite? initialSprite,
@@ -154,6 +174,17 @@ class _DeskHomeScreenState extends State<DeskHomeScreen> {
                           ),
                         ],
                       ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () {
+                        Navigator.of(ctx).pop(false);
+                        _openStudio(
+                          initialSprite: sprite,
+                          targetSlotIndex: chosenSlot,
+                        );
+                      },
+                      icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
+                      label: const Text('꾸미기'),
                     ),
                   ],
                 ),

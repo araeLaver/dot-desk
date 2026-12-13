@@ -30,8 +30,8 @@ void main() {
   });
 
   group('Starter sprites & models', () {
-    test('all 16 built-in starter sprites are valid 16x16 grids', () {
-      expect(kStarterSprites.length, 16);
+    test('all 24 built-in starter sprites are valid 16x16 grids', () {
+      expect(kStarterSprites.length, 24);
       for (final sprite in kStarterSprites) {
         expect(sprite.pixels.length, kSpritePixelCount);
         expect(sprite.isEmpty, isFalse, reason: '${sprite.name} should not be empty');
@@ -123,7 +123,11 @@ void main() {
       await controller.deleteCustomSprite(saved.id);
       expect(controller.customSprites.any((s) => s.id == saved.id), isFalse);
 
-      // Change theme & simulate partner surprise drop
+      // Change theme (including new v1.0.2 themes) & simulate partner surprise drop
+      await controller.changeTheme(DeskThemeId.cherryBlossom);
+      expect(controller.state.themeId, DeskThemeId.cherryBlossom);
+      await controller.changeTheme(DeskThemeId.retroGameboy);
+      expect(controller.state.themeId, DeskThemeId.retroGameboy);
       await controller.changeTheme(DeskThemeId.midnightNeon);
       expect(controller.state.themeId, DeskThemeId.midnightNeon);
 
@@ -179,7 +183,7 @@ void main() {
       // Switch to Catalog tab
       await tester.tap(find.text('도트 도감'));
       await tester.pumpAndSettle();
-      expect(find.text('전체 (16)'), findsOneWidget);
+      expect(find.text('전체 (24)'), findsOneWidget);
       expect(find.text('붕어빵'), findsOneWidget);
 
       // Switch to Activity tab

@@ -665,58 +665,72 @@ class DeskController extends ChangeNotifier {
     return _widgetSync.pushDeskToHomeWidget(_state);
   }
 
+  /// Pulls the latest shared room state from Supabase when returning to the app
+  /// from background or tapping the Home Screen Widget.
+  Future<void> syncFromCloudIfPaired() async {
+    if (!_initialized || !_cloudSync.isAvailable || !_state.isPaired) return;
+    final remote = await _cloudSync.fetchRoomState(_state.roomCode);
+    if (remote == null) return;
+    if (remote.updatedAt.isAfter(_state.updatedAt)) {
+      await _applyRemoteState(remote);
+    }
+    await _subscribeCurrentRoom();
+  }
+
+  Future<void> _applyRemoteState(DeskRoomState remoteState) async {
+    final resolvedPartnerName =
+        (_state.partnerName == '짝꿍' &&
+                remoteState.myName.isNotEmpty &&
+                remoteState.myName != _state.myName)
+            ? remoteState.myName
+            : _state.partnerName;
+    final mappedActivities = remoteState.activities
+        .map(
+          (a) => DeskActivity(
+            id: a.id,
+            actorName: a.actorName,
+            isMe: a.actorName == _state.myName &&
+                remoteState.deviceId == _state.deviceId,
+            spriteName: a.spriteName,
+            spritePixels: a.spritePixels,
+            actionText: a.actionText,
+            note: a.note,
+            timestamp: a.timestamp,
+          ),
+        )
+        .toList();
+
+    _state = remoteState.copyWith(
+      deviceId: _state.deviceId,
+      myName: _state.myName,
+      partnerName: resolvedPartnerName,
+      activities: mappedActivities,
+      isPaired: true,
+    );
+    if (mappedActivities.isNotEmpty && !mappedActivities.first.isMe) {
+      final latest = mappedActivities.first;
+      _pendingAlert = PartnerDropAlert(
+        actorName: resolvedPartnerName,
+        spriteName: latest.spriteName,
+        spritePixels: latest.spritePixels,
+        note: latest.note,
+        slotIndex: _state.slots.keys.isNotEmpty ? _state.slots.keys.first : 0,
+        timestamp: latest.timestamp,
+      );
+    }
+    _triggerImpactHaptic();
+    SystemSound.play(SystemSoundType.alert);
+    notifyListeners();
+    await _persistLocal();
+    await _widgetSync.pushDeskToHomeWidget(_state);
+  }
+
   Future<void> _subscribeCurrentRoom() async {
     if (!_cloudSync.isAvailable) return;
     await _cloudSync.subscribeRoom(
       roomCode: _state.roomCode,
       localDeviceId: _state.deviceId,
-      onRemoteUpdate: (remoteState) async {
-        final resolvedPartnerName =
-            (_state.partnerName == '짝꿍' &&
-                    remoteState.myName.isNotEmpty &&
-                    remoteState.myName != _state.myName)
-                ? remoteState.myName
-                : _state.partnerName;
-        final mappedActivities = remoteState.activities
-            .map(
-              (a) => DeskActivity(
-                id: a.id,
-                actorName: a.actorName,
-                isMe: a.actorName == _state.myName &&
-                    remoteState.deviceId == _state.deviceId,
-                spriteName: a.spriteName,
-                spritePixels: a.spritePixels,
-                actionText: a.actionText,
-                note: a.note,
-                timestamp: a.timestamp,
-              ),
-            )
-            .toList();
-
-        _state = remoteState.copyWith(
-          deviceId: _state.deviceId,
-          myName: _state.myName,
-          partnerName: resolvedPartnerName,
-          activities: mappedActivities,
-          isPaired: true,
-        );
-        if (mappedActivities.isNotEmpty) {
-          final latest = mappedActivities.first;
-          _pendingAlert = PartnerDropAlert(
-            actorName: resolvedPartnerName,
-            spriteName: latest.spriteName,
-            spritePixels: latest.spritePixels,
-            note: latest.note,
-            slotIndex: _state.slots.keys.isNotEmpty ? _state.slots.keys.first : 0,
-            timestamp: latest.timestamp,
-          );
-        }
-        _triggerImpactHaptic();
-        SystemSound.play(SystemSoundType.alert);
-        notifyListeners();
-        await _persistLocal();
-        await _widgetSync.pushDeskToHomeWidget(_state);
-      },
+      onRemoteUpdate: _applyRemoteState,
     );
   }
 

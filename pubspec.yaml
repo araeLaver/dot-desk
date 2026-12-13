@@ -1,7 +1,7 @@
 name: dot_desk
 description: "도트책상 (DotDesk) - 둘이 몰래 꾸미는 16x16 도트 책상 홈 화면 위젯 앱"
 publish_to: 'none'
-version: 1.0.1+2
+version: 1.0.2+3
 
 environment:
   sdk: ^3.11.1
