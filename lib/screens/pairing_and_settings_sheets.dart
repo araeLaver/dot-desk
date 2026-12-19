@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 import '../config/app_config.dart';
 import '../state/desk_controller.dart';
 import '../widgets/pixel_sprite_view.dart';
@@ -26,16 +27,29 @@ class _PairingSheetState extends State<PairingSheet> {
   }
 
   Future<void> _copyCode(String code) async {
+    await widget.controller.publishCurrentRoomIfNeeded();
     await Clipboard.setData(ClipboardData(text: code));
     if (!mounted) return;
-    setState(() => _feedback = '초대 코드 [$code]를 복사했어요! 상대방에게 보내보세요.');
+    setState(() => _feedback = '초대 코드 [$code]를 복사했어요! 상대방이 입력하면 바로 연결됩니다.');
   }
 
-  Future<void> _copyInviteMessage(String code) async {
-    final msg = '도트책상에서 우리 둘만의 16×16 책상 꾸미자!\n초대 코드: $code';
-    await Clipboard.setData(ClipboardData(text: msg));
-    if (!mounted) return;
-    setState(() => _feedback = '카카오톡·문자용 초대 메시지를 복사했어요!');
+  Future<void> _shareInviteMessage(String code) async {
+    await widget.controller.publishCurrentRoomIfNeeded();
+    final msg =
+        '도트책상에서 우리 둘만의 16×16 홈 화면 책상 꾸미자! ✨\n'
+        '초대 코드: $code\n'
+        '앱 다운로드: https://apps.apple.com/kr/app/id6844024267';
+    try {
+      await SharePlus.instance.share(
+        ShareParams(text: msg, subject: '도트책상 초대 코드'),
+      );
+      if (!mounted) return;
+      setState(() => _feedback = '초대 메시지를 공유했어요! (코드: $code)');
+    } catch (_) {
+      await Clipboard.setData(ClipboardData(text: msg));
+      if (!mounted) return;
+      setState(() => _feedback = '카카오톡·문자용 초대 메시지를 복사했어요!');
+    }
   }
 
   Future<void> _createRoom() async {
@@ -61,13 +75,20 @@ class _PairingSheetState extends State<PairingSheet> {
       _busy = true;
       _feedback = null;
     });
-    final syncedFromCloud = await widget.controller.joinRoomByCode(raw);
+    final result = await widget.controller.joinRoomByCode(raw);
     if (!mounted) return;
     setState(() {
       _busy = false;
-      _feedback = syncedFromCloud
-          ? '상대방 책상과 실시간 연결되었어요!'
-          : '코드 [${widget.controller.state.roomCode}]로 연결되었어요!';
+      switch (result) {
+        case JoinRoomResult.joinedCloud:
+          _feedback = '상대방 책상과 실시간 연결되었어요!';
+        case JoinRoomResult.notFound:
+          _feedback = '존재하지 않는 초대 코드예요. 오타가 없는지, 상대방이 코드를 복사·공유했는지 확인해 주세요.';
+        case JoinRoomResult.joinedLocalOffline:
+          _feedback = '로컬 모드로 코드 [${widget.controller.state.roomCode}]에 연결되었어요.';
+        case JoinRoomResult.invalidCode:
+          _feedback = '초대 코드 4자리 이상을 입력해주세요 (예: DOT-4829)';
+      }
     });
   }
 
@@ -179,9 +200,9 @@ class _PairingSheetState extends State<PairingSheet> {
                     SizedBox(
                       width: double.infinity,
                       child: OutlinedButton.icon(
-                        onPressed: () => _copyInviteMessage(state.roomCode),
+                        onPressed: () => _shareInviteMessage(state.roomCode),
                         icon: const Icon(Icons.share_rounded, size: 16),
-                        label: const Text('초대 메시지 전체 복사'),
+                        label: const Text('카카오톡·메시지로 초대장 공유'),
                       ),
                     ),
                     const SizedBox(height: 4),

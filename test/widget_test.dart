@@ -24,6 +24,36 @@ class _FakeWidgetSyncService extends WidgetSyncService {
   }
 }
 
+class _FakeCloudSyncService extends CloudSyncService {
+  final Map<String, DeskRoomState> rooms = {};
+
+  @override
+  bool get isAvailable => true;
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<void> pushRoomState(DeskRoomState state) async {
+    rooms[state.roomCode] = state;
+  }
+
+  @override
+  Future<DeskRoomState?> fetchRoomState(String roomCode) async {
+    return rooms[roomCode];
+  }
+
+  @override
+  Future<void> subscribeRoom({
+    required String roomCode,
+    required String localDeviceId,
+    required void Function(DeskRoomState remoteState) onRemoteUpdate,
+  }) async {}
+
+  @override
+  Future<void> unsubscribe() async {}
+}
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -148,6 +178,90 @@ void main() {
       await controller.blockPartnerAndDisconnect();
       expect(controller.state.isPaired, isFalse);
     });
+
+    test('validates missing cloud invite codes, merges concurrent slots, and saves partner sprites', () async {
+      final fakeWidget = _FakeWidgetSyncService();
+      final fakeCloud = _FakeCloudSyncService();
+      final controller = DeskController(
+        widgetSync: fakeWidget,
+        cloudSync: fakeCloud,
+      );
+      await controller.init();
+
+      // Missing room code returns notFound without clobbering current roomCode
+      final originalRoom = controller.state.roomCode;
+      final missingRes = await controller.joinRoomByCode('DOT-XXXX');
+      expect(missingRes, JoinRoomResult.notFound);
+      expect(controller.state.roomCode, originalRoom);
+
+      // Publish room and verify another device can find it
+      await controller.publishCurrentRoomIfNeeded();
+      expect(fakeCloud.rooms.containsKey(originalRoom), isTrue);
+
+      // Local edit on slot 1 at T+2s, while remote partner edited slot 5 at T+1s
+      final baseNow = DateTime.now();
+      await controller.placeSpriteOnSlot(
+        slotIndex: 1,
+        sprite: kStarterSprites[0],
+        note: '내가 올린 커피',
+      );
+      final localSlot1Time = controller.state.touchedAtForSlot(1)!;
+
+      final partnerSprite = PixelSprite(
+        id: 'partner_custom_1',
+        name: '짝꿍 자작 하트',
+        pixels: List<int>.from(kStarterSprites[1].pixels),
+        category: SpriteCategory.custom,
+        isBuiltIn: false,
+        defaultNote: '몰래 두고 감!',
+        createdAt: baseNow,
+      );
+      final remoteSlot5Time = localSlot1Time.add(const Duration(seconds: 2));
+      final remoteState = controller.state.copyWith(
+        deviceId: 'partner-device-99',
+        myName: '민수',
+        slots: {
+          5: DeskSlotItem(
+            slotIndex: 5,
+            sprite: partnerSprite,
+            note: '5번 자리 깜짝 선물!',
+            placedById: 'partner-device-99',
+            placedByName: '민수',
+            placedAt: remoteSlot5Time,
+          ),
+        },
+        slotTouchedAt: {5: remoteSlot5Time},
+        activities: [
+          DeskActivity(
+            id: 'remote-act-1',
+            actorName: '민수',
+            isMe: false,
+            spriteName: partnerSprite.name,
+            spritePixels: partnerSprite.pixels,
+            actionText: '책상 6번 자리에 올려놓았어요',
+            note: '5번 자리 깜짝 선물!',
+            timestamp: remoteSlot5Time,
+          ),
+        ],
+        updatedAt: remoteSlot5Time,
+        lastHeadlineNote: '민수: 5번 자리 깜짝 선물!',
+      );
+
+      await controller.applyRemoteState(remoteState);
+
+      // Both local slot 1 and remote slot 5 are preserved!
+      expect(controller.state.slots[1]?.note, '내가 올린 커피');
+      expect(controller.state.slots[5]?.sprite.name, '짝꿍 자작 하트');
+      // Alert focuses exact changed slot (index 5), not slot 0!
+      expect(controller.pendingAlert?.slotIndex, 5);
+
+      // Save partner sprite to personal catalog & verify deduplication
+      final firstSave = await controller.saveSpriteToMyCatalog(partnerSprite);
+      final secondSave = await controller.saveSpriteToMyCatalog(partnerSprite);
+      expect(firstSave, isTrue);
+      expect(secondSave, isFalse);
+      expect(controller.customSprites.any((s) => s.name == '짝꿍 자작 하트'), isTrue);
+    });
   });
 
   group('DotDesk UI widget tests', () {
@@ -199,6 +313,8 @@ void main() {
 
       expect(find.text('도트 스튜디오'), findsOneWidget);
       expect(find.byKey(const ValueKey('pixel_studio_canvas')), findsOneWidget);
+      expect(find.byTooltip('좌우 대칭 그리기'), findsOneWidget);
+      expect(find.byTooltip('오른쪽으로 1칸'), findsOneWidget);
     });
   });
 }

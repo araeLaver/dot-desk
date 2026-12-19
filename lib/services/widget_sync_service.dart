@@ -35,6 +35,32 @@ class WidgetSyncService {
         'dotdesk_note',
         state.lastHeadlineNote,
       );
+      await HomeWidget.saveWidgetData<String>(
+        'dotdesk_room_code',
+        state.roomCode,
+      );
+      await HomeWidget.saveWidgetData<bool>(
+        'dotdesk_is_paired',
+        state.isPaired,
+      );
+      await HomeWidget.saveWidgetData<String>(
+        'dotdesk_my_name',
+        state.myName,
+      );
+      await HomeWidget.saveWidgetData<String>(
+        'dotdesk_partner_name',
+        state.partnerName,
+      );
+      if (AppConfig.isCloudConfigured) {
+        await HomeWidget.saveWidgetData<String>(
+          'dotdesk_supabase_url',
+          AppConfig.supabaseUrl,
+        );
+        await HomeWidget.saveWidgetData<String>(
+          'dotdesk_supabase_key',
+          AppConfig.supabaseAnonKey,
+        );
+      }
       await HomeWidget.updateWidget(
         androidName: AppConfig.androidWidgetProviderName,
         iOSName: AppConfig.iosWidgetKind,

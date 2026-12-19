@@ -10,6 +10,13 @@ import '../models/pixel_sprite.dart';
 import '../services/cloud_sync_service.dart';
 import '../services/widget_sync_service.dart';
 
+enum JoinRoomResult {
+  joinedCloud,
+  notFound,
+  joinedLocalOffline,
+  invalidCode,
+}
+
 class PartnerDropAlert {
   const PartnerDropAlert({
     required this.actorName,
@@ -231,6 +238,8 @@ class DeskController extends ChangeNotifier {
       placedByName: _state.myName,
       placedAt: now,
     );
+    final updatedTouched = Map<int, DateTime>.from(_state.slotTouchedAt)
+      ..[slotIndex] = now;
 
     final activity = DeskActivity(
       id: _uuid.v4(),
@@ -249,6 +258,7 @@ class DeskController extends ChangeNotifier {
 
     _state = _state.copyWith(
       slots: updatedSlots,
+      slotTouchedAt: updatedTouched,
       activities: [activity, ..._state.activities].take(40).toList(),
       updatedAt: now,
       lastHeadlineNote: headline,
@@ -269,6 +279,8 @@ class DeskController extends ChangeNotifier {
     final updatedItem = existing.copyWith(note: trimmed);
     final updatedSlots = Map<int, DeskSlotItem>.from(_state.slots)
       ..[slotIndex] = updatedItem;
+    final updatedTouched = Map<int, DateTime>.from(_state.slotTouchedAt)
+      ..[slotIndex] = now;
 
     final headline = trimmed.isNotEmpty
         ? '${_state.myName}: $trimmed'
@@ -276,6 +288,7 @@ class DeskController extends ChangeNotifier {
 
     _state = _state.copyWith(
       slots: updatedSlots,
+      slotTouchedAt: updatedTouched,
       updatedAt: now,
       lastHeadlineNote: headline,
     );
@@ -292,6 +305,8 @@ class DeskController extends ChangeNotifier {
     final now = DateTime.now();
     final updatedSlots = Map<int, DeskSlotItem>.from(_state.slots)
       ..remove(slotIndex);
+    final updatedTouched = Map<int, DateTime>.from(_state.slotTouchedAt)
+      ..[slotIndex] = now;
 
     final activity = DeskActivity(
       id: _uuid.v4(),
@@ -306,6 +321,7 @@ class DeskController extends ChangeNotifier {
 
     _state = _state.copyWith(
       slots: updatedSlots,
+      slotTouchedAt: updatedTouched,
       activities: [activity, ..._state.activities].take(40).toList(),
       updatedAt: now,
     );
@@ -333,9 +349,15 @@ class DeskController extends ChangeNotifier {
       updatedSlots.remove(fromIndex);
     }
 
+    final now = DateTime.now();
+    final updatedTouched = Map<int, DateTime>.from(_state.slotTouchedAt)
+      ..[fromIndex] = now
+      ..[toIndex] = now;
+
     _state = _state.copyWith(
       slots: updatedSlots,
-      updatedAt: DateTime.now(),
+      slotTouchedAt: updatedTouched,
+      updatedAt: now,
     );
     _selectedSlotIndex = toIndex;
     _triggerSelectionHaptic();
@@ -373,8 +395,12 @@ class DeskController extends ChangeNotifier {
       );
     }
 
+    final updatedTouched = Map<int, DateTime>.from(_state.slotTouchedAt)
+      ..[slotIndex] = now;
+
     _state = _state.copyWith(
       slots: updatedSlots,
+      slotTouchedAt: updatedTouched,
       activities: activities.take(40).toList(),
       updatedAt: now,
     );
@@ -432,6 +458,32 @@ class DeskController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Saves a desk sprite (e.g., drawn by the partner) into the user's own catalog.
+  /// Returns true if newly saved, or false if an identical sprite already exists.
+  Future<bool> saveSpriteToMyCatalog(PixelSprite sprite) async {
+    final alreadyExists = _customSprites.any(
+      (existing) =>
+          existing.name == sprite.name &&
+          listEquals(existing.pixels, sprite.pixels),
+    );
+    if (alreadyExists) return false;
+
+    final copy = PixelSprite(
+      id: 'saved_${_uuid.v4()}',
+      name: sprite.name,
+      pixels: List<int>.from(sprite.pixels),
+      category: SpriteCategory.custom,
+      isBuiltIn: false,
+      defaultNote: sprite.defaultNote,
+      createdAt: DateTime.now(),
+    );
+    _customSprites.insert(0, copy);
+    await _saveCustomSprites();
+    _triggerImpactHaptic();
+    notifyListeners();
+    return true;
+  }
+
   Future<void> updateProfile({
     required String myName,
     required String partnerName,
@@ -443,6 +495,21 @@ class DeskController extends ChangeNotifier {
     );
     notifyListeners();
     await _persistAndSync();
+  }
+
+  /// Ensures the current desk room is published to Supabase so a partner
+  /// entering the displayed invite code can always find and join it.
+  Future<void> publishCurrentRoomIfNeeded() async {
+    if (!_cloudSync.isAvailable) return;
+    if (!_state.isPaired) {
+      _state = _state.copyWith(
+        isPaired: true,
+        updatedAt: DateTime.now(),
+      );
+      notifyListeners();
+    }
+    await _persistAndSync();
+    await _subscribeCurrentRoom();
   }
 
   /// Creates a fresh pairable room code and publishes it to cloud if configured.
@@ -465,49 +532,55 @@ class DeskController extends ChangeNotifier {
     return newCode;
   }
 
-  /// Joins an existing room by code. Returns true if synced from cloud room.
-  Future<bool> joinRoomByCode(String rawCode) async {
+  /// Joins an existing room by code. Validates code existence when cloud is live
+  /// so typos never silently drop the user into an isolated empty room.
+  Future<JoinRoomResult> joinRoomByCode(String rawCode) async {
     final normalized = rawCode.trim().toUpperCase();
-    if (normalized.length < 4) return false;
+    final stripped = normalized.startsWith('DOT-')
+        ? normalized.substring(4)
+        : normalized;
+    if (stripped.length < 4) return JoinRoomResult.invalidCode;
 
-    final formatted = normalized.startsWith('DOT-')
-        ? normalized
-        : 'DOT-$normalized';
+    final formatted = 'DOT-$stripped';
 
     _isSyncing = true;
     notifyListeners();
 
-    bool foundCloudRoom = false;
     if (_cloudSync.isAvailable) {
       final remote = await _cloudSync.fetchRoomState(formatted);
-      if (remote != null) {
-        foundCloudRoom = true;
-        _state = remote.copyWith(
-          roomCode: formatted,
-          deviceId: _state.deviceId,
-          myName: _state.myName,
-          partnerName: remote.myName == _state.myName
-              ? _state.partnerName
-              : remote.myName,
-          isPaired: true,
-        );
+      if (remote == null) {
+        _isSyncing = false;
+        notifyListeners();
+        return JoinRoomResult.notFound;
       }
-    }
-
-    if (!foundCloudRoom) {
-      _state = _state.copyWith(
+      _state = remote.copyWith(
         roomCode: formatted,
+        deviceId: _state.deviceId,
+        myName: _state.myName,
+        partnerName: remote.myName == _state.myName
+            ? _state.partnerName
+            : remote.myName,
         isPaired: true,
-        updatedAt: DateTime.now(),
       );
+      await _persistLocal();
+      await _widgetSync.pushDeskToHomeWidget(_state);
+      await _subscribeCurrentRoom();
+
+      _isSyncing = false;
+      notifyListeners();
+      return JoinRoomResult.joinedCloud;
     }
 
+    _state = _state.copyWith(
+      roomCode: formatted,
+      isPaired: true,
+      updatedAt: DateTime.now(),
+    );
     await _persistAndSync();
-    await _subscribeCurrentRoom();
 
     _isSyncing = false;
     notifyListeners();
-    return foundCloudRoom;
+    return JoinRoomResult.joinedLocalOffline;
   }
 
   Future<void> reportAndRemoveSlot(int slotIndex, {required String reason}) async {
@@ -529,8 +602,12 @@ class DeskController extends ChangeNotifier {
       timestamp: now,
     );
 
+    final updatedTouched = Map<int, DateTime>.from(_state.slotTouchedAt)
+      ..[slotIndex] = now;
+
     _state = _state.copyWith(
       slots: updatedSlots,
+      slotTouchedAt: updatedTouched,
       activities: [activity, ..._state.activities].take(40).toList(),
       updatedAt: now,
       lastHeadlineNote: '신고된 도트를 책상에서 숨겼어요.',
@@ -623,8 +700,12 @@ class DeskController extends ChangeNotifier {
       timestamp: now,
     );
 
+    final updatedTouched = Map<int, DateTime>.from(_state.slotTouchedAt)
+      ..[targetSlot] = now;
+
     _state = _state.copyWith(
       slots: updatedSlots,
+      slotTouchedAt: updatedTouched,
       activities: [activity, ..._state.activities].take(40).toList(),
       updatedAt: now,
       lastHeadlineNote: '${_state.partnerName}: $note',
@@ -672,57 +753,139 @@ class DeskController extends ChangeNotifier {
     final remote = await _cloudSync.fetchRoomState(_state.roomCode);
     if (remote == null) return;
     if (remote.updatedAt.isAfter(_state.updatedAt)) {
-      await _applyRemoteState(remote);
+      await applyRemoteState(remote);
     }
     await _subscribeCurrentRoom();
   }
 
-  Future<void> _applyRemoteState(DeskRoomState remoteState) async {
+  @visibleForTesting
+  Future<void> applyRemoteState(DeskRoomState remoteState) async {
+    final prevState = _state;
     final resolvedPartnerName =
-        (_state.partnerName == '짝꿍' &&
+        (prevState.partnerName == '짝꿍' &&
                 remoteState.myName.isNotEmpty &&
-                remoteState.myName != _state.myName)
+                remoteState.myName != prevState.myName)
             ? remoteState.myName
-            : _state.partnerName;
-    final mappedActivities = remoteState.activities
-        .map(
-          (a) => DeskActivity(
-            id: a.id,
-            actorName: a.actorName,
-            isMe: a.actorName == _state.myName &&
-                remoteState.deviceId == _state.deviceId,
-            spriteName: a.spriteName,
-            spritePixels: a.spritePixels,
-            actionText: a.actionText,
-            note: a.note,
-            timestamp: a.timestamp,
-          ),
-        )
-        .toList();
+            : prevState.partnerName;
+
+    // Conflict-free per-slot merge using slotTouchedAt timestamps so concurrent
+    // edits on different slots never overwrite each other.
+    final mergedSlots = <int, DeskSlotItem>{};
+    final mergedTouched = <int, DateTime>{};
+    bool localHadNewerSlot = false;
+    int? detectedPartnerSlot;
+    DateTime? detectedPartnerSlotTime;
+
+    for (var i = 0; i < kDeskSlotCount; i++) {
+      final localSlot = prevState.slots[i];
+      final remoteSlot = remoteState.slots[i];
+      final localTime = prevState.touchedAtForSlot(i);
+      final remoteTime = remoteState.touchedAtForSlot(i);
+
+      final keepLocal = localTime != null &&
+          (remoteTime == null || localTime.isAfter(remoteTime)) &&
+          prevState.slotTouchedAt.containsKey(i);
+
+      if (keepLocal) {
+        if (localSlot != null) mergedSlots[i] = localSlot;
+        mergedTouched[i] = localTime;
+        localHadNewerSlot = true;
+      } else {
+        if (remoteSlot != null) {
+          mergedSlots[i] = remoteSlot;
+          final changedFromLocal = localSlot == null ||
+              localSlot.sprite.id != remoteSlot.sprite.id ||
+              localSlot.note != remoteSlot.note ||
+              localSlot.reaction != remoteSlot.reaction ||
+              remoteSlot.placedAt.isAfter(localSlot.placedAt);
+          if (changedFromLocal && remoteSlot.placedById != prevState.deviceId) {
+            if (detectedPartnerSlotTime == null ||
+                remoteSlot.placedAt.isAfter(detectedPartnerSlotTime)) {
+              detectedPartnerSlot = i;
+              detectedPartnerSlotTime = remoteSlot.placedAt;
+            }
+          }
+        }
+        if (remoteTime != null) {
+          mergedTouched[i] = remoteTime;
+        }
+      }
+    }
+
+    // Merge activities by id (newest first) without losing either partner's log.
+    final activityMap = <String, DeskActivity>{};
+    for (final a in prevState.activities) {
+      activityMap[a.id] = a;
+    }
+    for (final a in remoteState.activities) {
+      activityMap.putIfAbsent(
+        a.id,
+        () => DeskActivity(
+          id: a.id,
+          actorName: a.actorName,
+          isMe: a.actorName == prevState.myName &&
+              remoteState.deviceId == prevState.deviceId,
+          spriteName: a.spriteName,
+          spritePixels: a.spritePixels,
+          actionText: a.actionText,
+          note: a.note,
+          timestamp: a.timestamp,
+        ),
+      );
+    }
+    final mergedActivities = activityMap.values.toList()
+      ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    final cappedActivities = mergedActivities.take(40).toList();
+
+    final mergedUpdatedAt = remoteState.updatedAt.isAfter(prevState.updatedAt)
+        ? remoteState.updatedAt
+        : DateTime.now();
 
     _state = remoteState.copyWith(
-      deviceId: _state.deviceId,
-      myName: _state.myName,
+      deviceId: prevState.deviceId,
+      myName: prevState.myName,
       partnerName: resolvedPartnerName,
-      activities: mappedActivities,
+      slots: mergedSlots,
+      slotTouchedAt: mergedTouched,
+      activities: cappedActivities,
+      updatedAt: mergedUpdatedAt,
       isPaired: true,
     );
-    if (mappedActivities.isNotEmpty && !mappedActivities.first.isMe) {
-      final latest = mappedActivities.first;
+
+    if (cappedActivities.isNotEmpty && !cappedActivities.first.isMe) {
+      final latest = cappedActivities.first;
+      int targetSlot = detectedPartnerSlot ??
+          _extractSlotIndexFromAction(latest.actionText) ??
+          (mergedSlots.keys.isNotEmpty ? mergedSlots.keys.first : 0);
+      if (targetSlot < 0 || targetSlot >= kDeskSlotCount) {
+        targetSlot = 0;
+      }
       _pendingAlert = PartnerDropAlert(
         actorName: resolvedPartnerName,
         spriteName: latest.spriteName,
         spritePixels: latest.spritePixels,
         note: latest.note,
-        slotIndex: _state.slots.keys.isNotEmpty ? _state.slots.keys.first : 0,
+        slotIndex: targetSlot,
         timestamp: latest.timestamp,
       );
     }
+
     _triggerImpactHaptic();
     SystemSound.play(SystemSoundType.alert);
     notifyListeners();
     await _persistLocal();
     await _widgetSync.pushDeskToHomeWidget(_state);
+    if (localHadNewerSlot && _cloudSync.isAvailable && _state.isPaired) {
+      await _cloudSync.pushRoomState(_state);
+    }
+  }
+
+  int? _extractSlotIndexFromAction(String actionText) {
+    final match = RegExp(r'책상\s*(\d+)번\s*자리').firstMatch(actionText);
+    if (match == null) return null;
+    final parsed = int.tryParse(match.group(1) ?? '');
+    if (parsed == null || parsed < 1 || parsed > kDeskSlotCount) return null;
+    return parsed - 1;
   }
 
   Future<void> _subscribeCurrentRoom() async {
@@ -730,7 +893,7 @@ class DeskController extends ChangeNotifier {
     await _cloudSync.subscribeRoom(
       roomCode: _state.roomCode,
       localDeviceId: _state.deviceId,
-      onRemoteUpdate: _applyRemoteState,
+      onRemoteUpdate: applyRemoteState,
     );
   }
 

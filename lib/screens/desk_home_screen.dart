@@ -692,6 +692,20 @@ class _DeskHomeScreenState extends State<DeskHomeScreen>
               onMove: () => _showSlotSwapMenu(selectedItem.slotIndex),
               onRemove: () => _ctrl.removeSlotItem(selectedItem.slotIndex),
               onReportOrBlock: () => _openReportOrBlockDialog(selectedItem),
+              onSaveToCatalog: () async {
+                final messenger = ScaffoldMessenger.of(context);
+                final saved = await _ctrl.saveSpriteToMyCatalog(selectedItem.sprite);
+                if (!mounted) return;
+                messenger.showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      saved
+                          ? '[${selectedItem.sprite.name}] 도트를 내 도감에 저장했어요!'
+                          : '[${selectedItem.sprite.name}]은(는) 이미 내 도감에 있어요.',
+                    ),
+                  ),
+                );
+              },
             )
           else
             PixelCardFrame(
@@ -1113,6 +1127,7 @@ class _SelectedSlotInspector extends StatelessWidget {
     required this.onMove,
     required this.onRemove,
     required this.onReportOrBlock,
+    required this.onSaveToCatalog,
   });
 
   final DeskSlotItem item;
@@ -1122,6 +1137,7 @@ class _SelectedSlotInspector extends StatelessWidget {
   final VoidCallback onMove;
   final VoidCallback onRemove;
   final VoidCallback onReportOrBlock;
+  final VoidCallback onSaveToCatalog;
 
   static const _reactions = ['❤️', '😂', '😮', '🔥'];
 
@@ -1219,18 +1235,39 @@ class _SelectedSlotInspector extends StatelessWidget {
                 ),
               ],
               const Spacer(),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                ),
+                onPressed: onSaveToCatalog,
+                icon: const Icon(Icons.bookmark_add_outlined, size: 17),
+                label: const Text(
+                  '도감 저장',
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
               IconButton(
                 tooltip: '쪽지 수정',
+                visualDensity: VisualDensity.compact,
                 onPressed: onEditNote,
                 icon: const Icon(Icons.edit_note_rounded, size: 20),
               ),
               IconButton(
                 tooltip: '자리 이동',
+                visualDensity: VisualDensity.compact,
                 onPressed: onMove,
                 icon: const Icon(Icons.swap_horiz_rounded, size: 20),
               ),
               IconButton(
                 tooltip: '교체하기',
+                visualDensity: VisualDensity.compact,
                 onPressed: onReplace,
                 icon: const Icon(Icons.auto_awesome_rounded, size: 20),
               ),

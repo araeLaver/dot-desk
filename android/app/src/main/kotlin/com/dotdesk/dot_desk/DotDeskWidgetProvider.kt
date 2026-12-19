@@ -15,13 +15,19 @@ import android.widget.RemoteViews
 import es.antonborri.home_widget.HomeWidgetPlugin
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.Executors
 
 /**
  * Native Android Home Screen Widget for DotDesk (도트책상).
  *
  * Reads the shared JSON payload written by Flutter's `home_widget` plugin and
  * renders razor-sharp 16x16 pixel art (up to 6 slots + emoji reactions) onto
- * the themed desk surface bitmap.
+ * the themed desk surface bitmap. When paired with cloud sync, also fetches
+ * the latest shared room directly from Supabase in the background so partner
+ * drops appear on the Home Screen even while the app is closed.
  */
 class DotDeskWidgetProvider : AppWidgetProvider() {
 
@@ -33,9 +39,53 @@ class DotDeskWidgetProvider : AppWidgetProvider() {
         val prefs = HomeWidgetPlugin.getData(context)
         val rawPayload = prefs.getString("dotdesk_widget_payload", null)
 
+        renderAllWidgets(context, appWidgetManager, appWidgetIds, rawPayload)
+
+        val isPaired = prefs.getBoolean("dotdesk_is_paired", false)
+        val roomCode = prefs.getString("dotdesk_room_code", null)
+        val supabaseUrl = prefs.getString("dotdesk_supabase_url", null)
+        val supabaseKey = prefs.getString("dotdesk_supabase_key", null)
+        val myName = prefs.getString("dotdesk_my_name", "나") ?: "나"
+        val partnerName = prefs.getString("dotdesk_partner_name", "짝꿍") ?: "짝꿍"
+
+        if (!isPaired || roomCode.isNullOrBlank() || supabaseUrl.isNullOrBlank() || supabaseKey.isNullOrBlank()) {
+            return
+        }
+
+        val pendingResult = goAsync()
+        val appContext = context.applicationContext
+        val widgetIdsCopy = appWidgetIds.copyOf()
+
+        bgExecutor.execute {
+            try {
+                val freshPayload = fetchFreshPayloadFromSupabase(
+                    supabaseUrl = supabaseUrl,
+                    supabaseKey = supabaseKey,
+                    roomCode = roomCode,
+                    myName = myName,
+                    partnerName = partnerName
+                )
+                if (!freshPayload.isNullOrBlank() && freshPayload != rawPayload) {
+                    prefs.edit().putString("dotdesk_widget_payload", freshPayload).apply()
+                    renderAllWidgets(appContext, appWidgetManager, widgetIdsCopy, freshPayload)
+                }
+            } catch (_: Exception) {
+                // Keep cached widget bitmap gracefully when offline or timed out
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    private fun renderAllWidgets(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray,
+        rawPayload: String?
+    ) {
+        val bitmap = renderDeskBitmap(rawPayload)
         for (appWidgetId in appWidgetIds) {
             val views = RemoteViews(context.packageName, R.layout.dot_desk_widget)
-            val bitmap = renderDeskBitmap(rawPayload)
             views.setImageViewBitmap(R.id.dotdesk_widget_canvas, bitmap)
 
             val launchIntent = Intent(context, MainActivity::class.java).apply {
@@ -51,6 +101,124 @@ class DotDeskWidgetProvider : AppWidgetProvider() {
 
             appWidgetManager.updateAppWidget(appWidgetId, views)
         }
+    }
+
+    private fun fetchFreshPayloadFromSupabase(
+        supabaseUrl: String,
+        supabaseKey: String,
+        roomCode: String,
+        myName: String,
+        partnerName: String
+    ): String? {
+        val encodedRoom = URLEncoder.encode(roomCode, "UTF-8")
+        val endpoint = "${supabaseUrl.trimEnd('/')}/rest/v1/desk_rooms?room_code=eq.$encodedRoom&select=state_json,updated_at&limit=1"
+        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 5000
+            readTimeout = 5000
+            setRequestProperty("apikey", supabaseKey)
+            setRequestProperty("Authorization", "Bearer $supabaseKey")
+            setRequestProperty("Accept", "application/json")
+        }
+
+        return try {
+            if (conn.responseCode !in 200..299) return null
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val rows = JSONArray(body)
+            if (rows.length() == 0) return null
+            val row = rows.optJSONObject(0) ?: return null
+            val stateJson = row.optJSONObject("state_json") ?: return null
+            buildWidgetPayloadFromRoomState(
+                stateJson = stateJson,
+                roomCode = roomCode,
+                myName = myName,
+                partnerName = partnerName
+            )
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun buildWidgetPayloadFromRoomState(
+        stateJson: JSONObject,
+        roomCode: String,
+        myName: String,
+        partnerName: String
+    ): String {
+        val themeId = stateJson.optString("themeId", "warmWood")
+        val themeObj = buildThemeJson(themeId)
+        val headlineNote = stateJson.optString("lastHeadlineNote", "도트 책상을 눌러 물건을 올려봐요!")
+        val updatedAt = stateJson.optString("updatedAt", "")
+
+        val slotsMap = stateJson.optJSONObject("slots")
+        val slotsArray = JSONArray()
+        if (slotsMap != null) {
+            for (slotIdx in 0 until 6) {
+                val item = slotsMap.optJSONObject(slotIdx.toString()) ?: continue
+                val sprite = item.optJSONObject("sprite") ?: continue
+                val rawPixels = sprite.optJSONArray("pixels") ?: JSONArray()
+                val hexPixels = JSONArray()
+                for (p in 0 until minOf(rawPixels.length(), 256)) {
+                    val argb = rawPixels.optLong(p, 0L)
+                    if (argb == 0L) {
+                        hexPixels.put("")
+                    } else {
+                        val rgb = (argb and 0x00FFFFFFL)
+                        hexPixels.put(String.format("#%06X", rgb))
+                    }
+                }
+                while (hexPixels.length() < 256) {
+                    hexPixels.put("")
+                }
+
+                val slotPayload = JSONObject().apply {
+                    put("slotIndex", slotIdx)
+                    put("name", sprite.optString("name", ""))
+                    put("note", item.optString("note", ""))
+                    put("placedByName", item.optString("placedByName", ""))
+                    put("reaction", item.optString("reaction", ""))
+                    put("pixels", hexPixels)
+                }
+                slotsArray.put(slotPayload)
+            }
+        }
+
+        val payload = JSONObject().apply {
+            put("version", 1)
+            put("roomCode", roomCode)
+            put("deskTitle", "$myName ♥ $partnerName")
+            put("headlineNote", headlineNote)
+            put("updatedAt", updatedAt)
+            put("theme", themeObj)
+            put("slots", slotsArray)
+        }
+        return payload.toString()
+    }
+
+    private fun buildThemeJson(themeId: String): JSONObject {
+        val palette = when (themeId) {
+            "creamMilk" -> arrayOf("몽글 크림", "#FFF0F5", "#FFE4EE", "#FFFBF4", "#EBD9C5", "#EC5B8A", "#4A2C3A", "#FFFFFF")
+            "midnightNeon" -> arrayOf("새벽 네온", "#1A1B3A", "#282452", "#37325E", "#231F42", "#4BE8C8", "#F5F3FF", "#2B2754")
+            "picnicGrass" -> arrayOf("초록 피크닉", "#DFF4FF", "#C7ECFF", "#91D18B", "#69AE64", "#F28B30", "#234022", "#F7FFF5")
+            "cherryBlossom" -> arrayOf("벚꽃 봄날", "#FFE5EE", "#FFD1E1", "#F5DFC8", "#D9B89A", "#E84A7F", "#4A2535", "#FFF8FA")
+            "retroGameboy" -> arrayOf("레트로 게임보이", "#CADC9F", "#BACF8A", "#8BAC0F", "#306230", "#0F380F", "#0F380F", "#D9E6B8")
+            else -> arrayOf("따뜻한 원목", "#FFF4E0", "#FCE7C6", "#D99B66", "#B37442", "#E06D53", "#3E2723", "#FFFAF0")
+        }
+        return JSONObject().apply {
+            put("id", themeId)
+            put("name", palette[0])
+            put("wallTop", palette[1])
+            put("wallBottom", palette[2])
+            put("deskTop", palette[3])
+            put("deskEdge", palette[4])
+            put("accent", palette[5])
+            put("text", palette[6])
+            put("badgeBg", palette[7])
+        }
+    }
+
+    companion object {
+        private val bgExecutor = Executors.newSingleThreadExecutor()
     }
 
     private fun renderDeskBitmap(rawPayload: String?): Bitmap {

@@ -58,7 +58,9 @@ class _PixelStudioScreenState extends State<PixelStudioScreen> {
   int _paletteIndex = 0;
   Color _activeColor = kPixelPalettes.first.colors.first;
   bool _showGrid = true;
+  bool _mirrorMode = false;
   bool _strokeStarted = false;
+  (int, int)? _lastDrawCell;
 
   late final TextEditingController _nameController;
   late final TextEditingController _noteController;
@@ -123,6 +125,23 @@ class _PixelStudioScreenState extends State<PixelStudioScreen> {
     HapticFeedback.selectionClick();
   }
 
+  void _shiftCanvas(int dx, int dy) {
+    if (_pixels.every((p) => p == 0)) return;
+    _pushUndoSnapshot();
+    final shifted = List<int>.filled(kSpritePixelCount, 0);
+    for (var y = 0; y < kSpriteSize; y++) {
+      for (var x = 0; x < kSpriteSize; x++) {
+        final nx = x + dx;
+        final ny = y + dy;
+        if (nx >= 0 && nx < kSpriteSize && ny >= 0 && ny < kSpriteSize) {
+          shifted[ny * kSpriteSize + nx] = _pixels[y * kSpriteSize + x];
+        }
+      }
+    }
+    setState(() => _pixels = shifted);
+    HapticFeedback.selectionClick();
+  }
+
   void _clearCanvas() {
     if (_pixels.every((p) => p == 0)) return;
     _pushUndoSnapshot();
@@ -164,15 +183,66 @@ class _PixelStudioScreenState extends State<PixelStudioScreen> {
     }
 
     final newValue = _tool == StudioTool.eraser ? 0 : _activeColor.toARGB32();
-    if (_pixels[idx] == newValue) return;
+    final points = (isStart || _lastDrawCell == null)
+        ? [(x, y)]
+        : _bresenhamLine(_lastDrawCell!.$1, _lastDrawCell!.$2, x, y);
+    _lastDrawCell = (x, y);
 
-    if (!_strokeStarted) {
-      _pushUndoSnapshot();
-      _strokeStarted = true;
+    bool changed = false;
+    for (final (px, py) in points) {
+      if (px < 0 || px >= kSpriteSize || py < 0 || py >= kSpriteSize) continue;
+      final pIdx = py * kSpriteSize + px;
+      if (_pixels[pIdx] != newValue) {
+        if (!_strokeStarted) {
+          _pushUndoSnapshot();
+          _strokeStarted = true;
+        }
+        _pixels[pIdx] = newValue;
+        changed = true;
+      }
+      if (_mirrorMode) {
+        final mx = kSpriteSize - 1 - px;
+        final mIdx = py * kSpriteSize + mx;
+        if (_pixels[mIdx] != newValue) {
+          if (!_strokeStarted) {
+            _pushUndoSnapshot();
+            _strokeStarted = true;
+          }
+          _pixels[mIdx] = newValue;
+          changed = true;
+        }
+      }
     }
-    setState(() {
-      _pixels[idx] = newValue;
-    });
+
+    if (changed) {
+      setState(() {});
+    }
+  }
+
+  List<(int, int)> _bresenhamLine(int x0, int y0, int x1, int y1) {
+    final result = <(int, int)>[];
+    var cx = x0;
+    var cy = y0;
+    final dx = (x1 - x0).abs();
+    final dy = -(y1 - y0).abs();
+    final sx = x0 < x1 ? 1 : -1;
+    final sy = y0 < y1 ? 1 : -1;
+    var err = dx + dy;
+
+    while (true) {
+      result.add((cx, cy));
+      if (cx == x1 && cy == y1) break;
+      final e2 = 2 * err;
+      if (e2 >= dy) {
+        err += dy;
+        cx += sx;
+      }
+      if (e2 <= dx) {
+        err += dx;
+        cy += sy;
+      }
+    }
+    return result;
   }
 
   void _floodFill(int startX, int startY, int targetColor, int fillColor) {
@@ -294,6 +364,21 @@ class _PixelStudioScreenState extends State<PixelStudioScreen> {
                     ),
                   ),
                   IconButton.filledTonal(
+                    tooltip: _mirrorMode ? '좌우 대칭 켜짐' : '좌우 대칭 그리기',
+                    onPressed: () {
+                      setState(() => _mirrorMode = !_mirrorMode);
+                      HapticFeedback.selectionClick();
+                    },
+                    style: _mirrorMode
+                        ? IconButton.styleFrom(
+                            backgroundColor: const Color(0xFFE06D53),
+                            foregroundColor: Colors.white,
+                          )
+                        : null,
+                    icon: const Icon(Icons.compare_rounded, size: 20),
+                  ),
+                  const SizedBox(width: 4),
+                  IconButton.filledTonal(
                     tooltip: '격자 켜기/끄기',
                     onPressed: () => setState(() => _showGrid = !_showGrid),
                     icon: Icon(
@@ -327,6 +412,7 @@ class _PixelStudioScreenState extends State<PixelStudioScreen> {
                           key: const ValueKey('pixel_studio_canvas'),
                           onPanStart: (details) {
                             _strokeStarted = false;
+                            _lastDrawCell = null;
                             _applyAtPosition(
                               details.localPosition,
                               canvasSize,
@@ -340,21 +426,43 @@ class _PixelStudioScreenState extends State<PixelStudioScreen> {
                               false,
                             );
                           },
-                          onPanEnd: (_) => _strokeStarted = false,
+                          onPanEnd: (_) {
+                            _strokeStarted = false;
+                            _lastDrawCell = null;
+                          },
                           onTapDown: (details) {
                             _strokeStarted = false;
+                            _lastDrawCell = null;
                             _applyAtPosition(
                               details.localPosition,
                               canvasSize,
                               true,
                             );
                             _strokeStarted = false;
+                            _lastDrawCell = null;
                           },
-                          child: PixelSpriteView(
-                            pixels: _pixels,
-                            size: canvasSize,
-                            showCheckerboard: true,
-                            showGrid: _showGrid,
+                          child: Stack(
+                            children: [
+                              PixelSpriteView(
+                                pixels: _pixels,
+                                size: canvasSize,
+                                showCheckerboard: true,
+                                showGrid: _showGrid,
+                              ),
+                              if (_mirrorMode)
+                                IgnorePointer(
+                                  child: Positioned(
+                                    left: canvasSize / 2 - 1,
+                                    top: 0,
+                                    bottom: 0,
+                                    child: Container(
+                                      width: 2,
+                                      color: const Color(0xFFE06D53)
+                                          .withValues(alpha: 0.7),
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                       ),
@@ -383,7 +491,48 @@ class _PixelStudioScreenState extends State<PixelStudioScreen> {
                   ],
                 ],
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 10),
+
+              // Quick 1-pixel nudge bar + Mirror indicator
+              Row(
+                children: [
+                  Text(
+                    _mirrorMode ? '대칭 ON · 위치 이동' : '위치 1칸 이동',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: _mirrorMode
+                          ? const Color(0xFFE06D53)
+                          : Colors.brown.shade700,
+                    ),
+                  ),
+                  const Spacer(),
+                  _NudgeButton(
+                    icon: Icons.keyboard_arrow_left_rounded,
+                    tooltip: '왼쪽으로 1칸',
+                    onTap: () => _shiftCanvas(-1, 0),
+                  ),
+                  const SizedBox(width: 4),
+                  _NudgeButton(
+                    icon: Icons.keyboard_arrow_up_rounded,
+                    tooltip: '위로 1칸',
+                    onTap: () => _shiftCanvas(0, -1),
+                  ),
+                  const SizedBox(width: 4),
+                  _NudgeButton(
+                    icon: Icons.keyboard_arrow_down_rounded,
+                    tooltip: '아래로 1칸',
+                    onTap: () => _shiftCanvas(0, 1),
+                  ),
+                  const SizedBox(width: 4),
+                  _NudgeButton(
+                    icon: Icons.keyboard_arrow_right_rounded,
+                    tooltip: '오른쪽으로 1칸',
+                    onTap: () => _shiftCanvas(1, 0),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
 
               // Palette switcher + 16 color swatches
               PixelCardFrame(
@@ -534,6 +683,39 @@ class _PixelStudioScreenState extends State<PixelStudioScreen> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NudgeButton extends StatelessWidget {
+  const _NudgeButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          width: 32,
+          height: 30,
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFFDF8),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: const Color(0xFF3E2723), width: 1.4),
+          ),
+          child: Icon(icon, size: 18, color: const Color(0xFF3E2723)),
         ),
       ),
     );

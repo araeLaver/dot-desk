@@ -311,6 +311,7 @@ class DeskRoomState {
     required this.activities,
     required this.updatedAt,
     this.lastHeadlineNote = '도트 책상을 눌러 물건을 올려봐요!',
+    this.slotTouchedAt = const {},
   });
 
   final String roomCode;
@@ -324,7 +325,14 @@ class DeskRoomState {
   final DateTime updatedAt;
   final String lastHeadlineNote;
 
+  /// Per-slot modification/deletion timestamps for conflict-free merging
+  /// when both partners edit different slots concurrently.
+  final Map<int, DateTime> slotTouchedAt;
+
   DeskThemeSpec get theme => kDeskThemes[themeId] ?? kDeskThemes[DeskThemeId.warmWood]!;
+
+  DateTime? touchedAtForSlot(int slotIndex) =>
+      slotTouchedAt[slotIndex] ?? slots[slotIndex]?.placedAt;
 
   DeskRoomState copyWith({
     String? roomCode,
@@ -337,6 +345,7 @@ class DeskRoomState {
     List<DeskActivity>? activities,
     DateTime? updatedAt,
     String? lastHeadlineNote,
+    Map<int, DateTime>? slotTouchedAt,
   }) {
     return DeskRoomState(
       roomCode: roomCode ?? this.roomCode,
@@ -349,6 +358,7 @@ class DeskRoomState {
       activities: activities ?? List<DeskActivity>.from(this.activities),
       updatedAt: updatedAt ?? this.updatedAt,
       lastHeadlineNote: lastHeadlineNote ?? this.lastHeadlineNote,
+      slotTouchedAt: slotTouchedAt ?? Map<int, DateTime>.from(this.slotTouchedAt),
     );
   }
 
@@ -364,6 +374,9 @@ class DeskRoomState {
       'activities': activities.map((a) => a.toJson()).toList(),
       'updatedAt': updatedAt.toIso8601String(),
       'lastHeadlineNote': lastHeadlineNote,
+      'slotTouchedAt': slotTouchedAt.map(
+        (k, v) => MapEntry(k.toString(), v.toIso8601String()),
+      ),
     };
   }
 
@@ -410,6 +423,16 @@ class DeskRoomState {
         .map((e) => DeskActivity.fromJson(Map<String, dynamic>.from(e)))
         .toList();
 
+    final rawTouched = json['slotTouchedAt'] as Map<String, dynamic>? ?? const {};
+    final slotTouchedAt = <int, DateTime>{};
+    rawTouched.forEach((key, value) {
+      final idx = int.tryParse(key);
+      final parsed = value is String ? DateTime.tryParse(value) : null;
+      if (idx != null && idx >= 0 && idx < kDeskSlotCount && parsed != null) {
+        slotTouchedAt[idx] = parsed;
+      }
+    });
+
     return DeskRoomState(
       roomCode: json['roomCode'] as String? ?? 'DOT-0000',
       deviceId: json['deviceId'] as String? ?? 'local-device',
@@ -423,6 +446,7 @@ class DeskRoomState {
           DateTime.now(),
       lastHeadlineNote:
           json['lastHeadlineNote'] as String? ?? '도트 책상을 눌러 물건을 올려봐요!',
+      slotTouchedAt: slotTouchedAt,
     );
   }
 }
